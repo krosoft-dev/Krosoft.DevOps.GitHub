@@ -1,0 +1,69 @@
+name: .NET Build
+
+on:
+  workflow_call:
+    inputs:
+      dotnet-version:
+        description: .NET SDK version to use
+        type: string
+        default: '10.0.x'
+      configuration:
+        description: Build configuration
+        type: string
+        default: 'Release'
+      run-tests:
+        description: Enable test step
+        type: boolean
+        default: true
+      collect-coverage:
+        description: Collect code coverage (coverlet.msbuild) and publish a summary
+        type: boolean
+        default: true
+      coverage-threshold:
+        description: Minimum line coverage (%) per test project, 0 to disable
+        type: number
+        default: 0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ inputs.dotnet-version }}
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore --configuration "${{ inputs.configuration }}"
+
+      - name: Test
+        if: ${{ inputs.run-tests && !inputs.collect-coverage }}
+        run: dotnet test --no-build --configuration "${{ inputs.configuration }}"
+
+      - name: Test with coverage
+        if: ${{ inputs.run-tests && inputs.collect-coverage }}
+        env:
+          THRESHOLD: ${{ inputs.coverage-threshold }}
+        run: |
+          args=(--no-build --configuration "${{ inputs.configuration }}" -p:CollectCoverage=true -p:CoverletOutputFormat=cobertura)
+          if [ "$THRESHOLD" != "0" ]; then
+            args+=(-p:Threshold="$THRESHOLD" -p:ThresholdType=line)
+          fi
+          dotnet test "${args[@]}"
+
+      - name: Coverage report
+        if: ${{ always() && inputs.run-tests && inputs.collect-coverage }}
+        run: |
+          dotnet tool install --global dotnet-reportgenerator-globaltool
+          reportgenerator \
+            -reports:"**/coverage*.cobertura.xml" \
+            -targetdir:"${{ runner.temp }}/coverage" \
+            -reporttypes:"MarkdownSummaryGithub" \
+            -assemblyfilters:"-*Tests*;-*Samples*" \
+            -filefilters:"-**/Migrations/**"
+          cat "${{ runner.temp }}/coverage/SummaryGithub.md" >> "$GITHUB_STEP_SUMMARY"
